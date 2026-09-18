@@ -21,3 +21,7 @@ Out of these, if your content doesn’t change for every user and different timi
 https://www.gatsbyjs.com/starters/gatsbyjs/gatsby-starter-blog
 
 The blog consistently achieves 90+ performance in lighthouse for mobile devices.
+
+---
+
+**Update (September 2026):** I've since moved this blog from Gatsby to Astro and wrote up [why](https://murugappan.dev/blog/gatsby-to-astro/).
