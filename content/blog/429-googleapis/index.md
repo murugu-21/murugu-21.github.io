@@ -98,3 +98,143 @@ function rateLimit(fn: Function, delayMs: number, maxConcurrent = 1) {
 Now, we just need to replace `rateLimit1(axios.get, 1000)` with `rateLimit(axios.get, 1000, 49)`. I have left some leeway by using only 49 requests because a user opening Gmail app/website would also count as a request and shouldn't result in 429.
 
 I hope you can use this idea to solve your rate limit problems in external services!!!!!! Published this as an npm package to make it easy for others to use, [read more here](https://www.npmjs.com/package/rate-limit-concurrent)
+
+## Update, September 2026
+
+Four years on, I replaced the circular queue above, and the reason was memory, not rate limits. The queue handles throughput fine, but look at the call that drives it. `Promise.all(urls.map(slowFetch))` creates every promise up front, so with a big enough inbox the process holds every pending call, and then every response as it resolves, until the last one lands. You don't control how long that takes either. Each call lives for its own response time plus the sleep chained behind it, so the number of results in memory at any moment depends on how fast Google answers, and no setting bounds it. On the cloud machines it ran on, a large sync would die with an out-of-memory error part way through, with no record of what it had already synced. And because `Promise.all` rejects on the first failure, even a run that survived lost the whole batch to one bad request.
+
+The version I use now is simple. It slices the work into batches of 49, sleeps for a second after each batch with nothing in flight, and writes what succeeded and what failed to disk after every batch.
+
+```js
+import fs from "fs/promises"
+
+const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+const readJson = async (file, fallback) => {
+  try {
+    return JSON.parse(await fs.readFile(file, "utf8"))
+  } catch {
+    return fallback
+  }
+}
+
+const items = await readJson("data.json", [])
+const done = new Set(await readJson("success.json", []))
+const failures = []
+const batchSize = 49
+
+for (let i = 0; i < items.length; i += batchSize) {
+  const batch = items.slice(i, i + batchSize).filter(item => !done.has(item.id))
+  if (batch.length === 0) continue
+
+  const results = await Promise.allSettled(batch.map(item => axios.get(url, { params: item })))
+  results.forEach((result, j) => {
+    if (result.status === "fulfilled") done.add(batch[j].id)
+    else failures.push({ id: batch[j].id, reason: String(result.reason) })
+  })
+  await fs.writeFile("success.json", JSON.stringify([...done], null, 2))
+  await fs.writeFile("failure.json", JSON.stringify(failures, null, 2))
+
+  // Breathing space for the server: a full second with nothing in flight
+  // before the next 49 go out.
+  await sleep(1000)
+}
+```
+
+Why this beats the rate limiter for a backfill:
+
+- **Memory is bounded, and you pick the bound.** At most 49 requests and 49 responses exist at any moment, and the loop processes and drops each batch before it creates the next one. The high-water mark is `batchSize`, whatever the response times and however large `data.json` is. The queue couldn't guarantee that.
+- **It resumes.** If the process still dies at item 4,000 of 10,000, the next run skips the 4,000 in `success.json` and carries on. The old version started from zero every time and spent quota again on work it had already done.
+- **Failures go to a file.** `Promise.allSettled` lets one bad item fail without taking the other 48 with it, and `failure.json` records which id failed and why. Rerunning the script retries those, along with anything the last run never reached, because none of them made it into the success set.
+- **The ceiling is hard.** The sliding window in the circular queue is correct, but it depends on timers lining up. Here a batch has to finish, and then the process sleeps a full second before the next one starts. The worst case is 49 requests in any one-second window, however Google counts.
+- **It's short.** The whole thing is one loop, one sleep and two files.
+
+The cost is throughput. A batch is only as fast as its slowest request, and the sleep after it is dead time, so this makes fewer requests per minute than the queue when responses are quick. For a sync that runs once and has to finish, I'll take slower and resumable every time. The [npm package](https://www.npmjs.com/package/rate-limit-concurrent) is still the right tool when requests arrive continuously and you can't batch them.
+
+### Going distributed
+
+The batch loop above is one process on one machine. Once the sync runs as a service, the same idea works in Postgres. The table is the queue, and `SELECT … FOR UPDATE SKIP LOCKED` hands each row to exactly one worker. The sleep at the end of every job turns "N workers" into "at most N requests per second", however many pods those workers run on.
+
+```sql
+create table jobs (
+  id         bigserial primary key,
+  payload    jsonb not null,
+  status     text not null default 'pending', -- pending | done | failed
+  attempts   int not null default 0,
+  last_error text,
+  updated_at timestamptz not null default now()
+);
+create index jobs_pending on jobs (id) where status = 'pending';
+```
+
+Enqueueing is one insert, and `data.json` from before becomes rows.
+
+```sql
+insert into jobs (payload) select * from jsonb_array_elements($1::jsonb);
+```
+
+Each worker claims one row inside a transaction, does the request, records the outcome, sleeps, and only then commits.
+
+```js
+import pg from "pg"
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const sleep = ms => new Promise(ok => setTimeout(ok, ms))
+// Workers per process times replicas must stay at or below 49.
+const WORKERS = Number(process.env.WORKERS ?? 7)
+const MAX_ATTEMPTS = 3
+
+async function worker() {
+  const client = await pool.connect()
+  try {
+    for (;;) {
+      await client.query("begin")
+      const { rows } = await client.query(
+        `select id, payload from jobs
+         where status = 'pending'
+         order by id
+         for update skip locked
+         limit 1`,
+      )
+      if (rows.length === 0) {
+        await client.query("commit")
+        return
+      }
+      const job = rows[0]
+      try {
+        await axios.get(url, { params: job.payload })
+        await client.query("update jobs set status = 'done', updated_at = now() where id = $1", [
+          job.id,
+        ])
+      } catch (err) {
+        await client.query(
+          `update jobs
+           set attempts = attempts + 1,
+               status = case when attempts + 1 >= $2 then 'failed' else 'pending' end,
+               last_error = $3,
+               updated_at = now()
+           where id = $1`,
+          [job.id, MAX_ATTEMPTS, String(err)],
+        )
+      }
+      // The job is not over until the worker has rested: one request per
+      // worker per second, so the fleet never exceeds WORKERS × replicas.
+      await sleep(1000)
+      await client.query("commit")
+    }
+  } finally {
+    client.release()
+  }
+}
+
+await Promise.all(Array.from({ length: WORKERS }, worker))
+```
+
+Three details make this work:
+
+- **The row lock replaces a lease.** The row stays locked from `select` to `commit`. If a worker dies mid-request, its transaction rolls back, the row is `pending` again, and the next `SKIP LOCKED` picks it up. You don't need a heartbeat table, a visibility timeout or a sweep for stuck "running" rows.
+- **Concurrency is a deploy setting, not code.** Seven workers per pod and seven replicas make 49 consumers. Scale the deployment and the ceiling moves with it. The row lock means two pods never get the same row, and `SKIP LOCKED` lets them claim rows without waiting on each other. Adding a pod adds throughput without adding duplicates.
+- **The sleep is part of the job.** A worker holds its row for at least a second, so the number of workers bounds the fleet-wide rate. That's the same limit as the circular queue at the top of this post, but the database enforces it instead of timers inside one process.
+
+The `attempts` and `last_error` columns cover failures and retries. A failed request bumps `attempts` and keeps the row `pending` after the first two failures, then marks it `failed` on the third with the error text next to it. That's `failure.json` with a `WHERE` clause. One query shows the whole state of the sync, and a second producer can keep inserting while consumers drain the table.
+
+There are three caveats. First, the worker returns when it finds no `pending` row, which suits a sync run from cron. If a failure puts a row back to `pending` after every worker has exited, that row waits for the next run. A long-lived service would poll with a sleep instead of returning. Second, each worker holds a connection for the length of its job, so 49 consumers means 49 connections. That's fine here, and it's why I cap the worker count rather than the pool size. Third, the Gmail quota applies per inbox, so if one deployment syncs many inboxes, the budget has to be per user too. You can add a `user_id` column, run a set of workers per user, or claim with `where status = 'pending' and user_id = $1`.
