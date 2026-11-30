@@ -277,7 +277,7 @@ export default defineConfig({
     clientInteractionDirective(),
     modulePreloadHints(),
     sitemap({
-      filter: page => !/\/(404|outdated)\/?$/.test(page),
+      filter: page => !/\/(404|outdated|resume)\/?$/.test(page),
       serialize(item) {
         const { pathname } = new URL(item.url);
         if (pathname === "/blog/") {
