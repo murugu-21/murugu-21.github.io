@@ -11,3 +11,8 @@ exclude = [
   '^https://www\.npmjs\.com/',
   '^https://x\.com/',
 ]
+
+# github.com file pages answer lychee's user agent with random 503s.
+remap = [
+  '^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$ https://raw.githubusercontent.com/$1/$2/$3',
+]
