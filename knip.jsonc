@@ -27,5 +27,5 @@
     "packages/*": {},
     "tooling": {}
   },
-  "ignoreBinaries": ["ffmpeg", "uv"]
+  "ignoreBinaries": ["uv"]
 }

@@ -6,8 +6,8 @@
     "render": "bun render-x-cover.ts"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "firacode": "6.2.0",
-    "puppeteer": "^25.18.1"
+    "puppeteer": "^26.0.0"
   }
 }
