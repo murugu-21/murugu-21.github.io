@@ -44,7 +44,7 @@
   "devDependencies": {
     "@astrojs/compiler-rs": "^0.5.3",
     "@biomejs/biome": "2.6.10",
-    "@cloudflare/vitest-plugin": "1.10.1",
+    "@cloudflare/vitest-plugin": "1.11.1",
     "@commitlint/cli": "^21.3.0",
     "@effect/tsgo": "0.76.0",
     "@murugappan/api": "workspace:*",
