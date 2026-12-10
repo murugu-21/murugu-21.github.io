@@ -2,15 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createApp } from "#src/app.ts";
 import worker from "#src/server.ts";
-import { type CloudflareConfigsRead, SharedWithTest } from "#test/cloudflare-config-schema.ts";
+import { type CloudflareConfigs, SharedWithTest } from "#test/cloudflare-config-schema.ts";
 
-declare const __CLOUDFLARE_CONFIGS__: CloudflareConfigsRead;
+declare const __CLOUDFLARE_CONFIGS__: CloudflareConfigs;
 
-if (!__CLOUDFLARE_CONFIGS__.success) {
-  const issues = __CLOUDFLARE_CONFIGS__.issues.map(i => `  ${i.file} ${i.path}: ${i.message}`);
-  throw new Error(`cloudflare-config.test.ts can't read these fields:\n${issues.join("\n")}`);
-}
-const { production, test } = __CLOUDFLARE_CONFIGS__.data;
+const { production, test } = __CLOUDFLARE_CONFIGS__;
 
 // Hono's `/x/*` also matches `/x`, and below a mount only pages (which end in "/") reach the Worker.
 function representatives(pattern: string): string[] {

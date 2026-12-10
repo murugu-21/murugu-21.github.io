@@ -22,9 +22,3 @@ export const CloudflareConfigs = z.object({
   test: SharedWithTest
 });
 export type CloudflareConfigs = z.infer<typeof CloudflareConfigs>;
-
-export type ConfigIssue = { file: string; path: string; message: string };
-
-export type CloudflareConfigsRead =
-  | { success: true; data: CloudflareConfigs }
-  | { success: false; issues: ConfigIssue[] };
