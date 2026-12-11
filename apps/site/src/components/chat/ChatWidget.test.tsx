@@ -1,5 +1,5 @@
 import type { UIMessageChunk } from "ai";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it as base, vi } from "vite-plus/test";
 import { page, userEvent, type Locator } from "vite-plus/test/browser";
 import { render } from "vitest-browser-react";
 import { z } from "zod";
@@ -129,6 +129,33 @@ class FakeSocket extends EventTarget {
     this.dispatchEvent(new CloseEvent("close", { code: 1006 }));
   }
 }
+
+// agents picks one reconnect delay per client, a random 1 to 5 s (agents/src/reconnect-timing.ts).
+const LONGEST_RECONNECT_DELAY_MS = 5000;
+const STEP_MS = 250;
+const GIVE_UP_AFTER_MS = 15_000;
+
+type Reconnects = { afterNext: <T>(read: () => T) => () => Promise<T> };
+
+const it = base.extend<{ reconnects: Reconnects }>({
+  // oxlint-disable-next-line no-empty-pattern -- Vitest reads a fixture's dependencies from this pattern.
+  reconnects: async ({}, provide) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await provide({
+      afterNext: read => async () => {
+        const opened = connections.length;
+        for (
+          let waited = 0;
+          waited < GIVE_UP_AFTER_MS && connections.length === opened;
+          waited += STEP_MS
+        )
+          await vi.advanceTimersByTimeAsync(STEP_MS);
+        return read();
+      }
+    });
+    vi.useRealTimers();
+  }
+});
 
 const LAUNCHER = "Chat with Jarvis, Murugappan's AI assistant";
 const histories = new Map<string, () => Promise<Response>>();
@@ -744,7 +771,9 @@ async function openWithTurnstile(pendingSolves: (() => void)[]) {
   pendingSolves[0]?.();
 }
 
-it("reconnects with a fresh Turnstile token while the conversation and the composer stay put", async () => {
+it("reconnects with a fresh Turnstile token while the conversation and the composer stay put", async ({
+  reconnects
+}) => {
   await page.viewport(1024, 768);
   const pendingSolves = stubManualTurnstile();
   await render(<ChatWidget turnstileSiteKey="site-key" />);
@@ -768,7 +797,7 @@ it("reconnects with a fresh Turnstile token while the conversation and the compo
   await expect.element(input()).toHaveValue("Still there?");
 
   pendingSolves[1]?.();
-  await expect.poll(tokens).toEqual(["site-key-token-1", "site-key-token-2"]);
+  await expect.poll(reconnects.afterNext(tokens)).toEqual(["site-key-token-1", "site-key-token-2"]);
   await expect.element(sendButton()).toBeEnabled();
   await expect.element(page.getByText("Hello.")).toBeVisible();
   await expect.element(input()).toHaveFocus();
@@ -779,11 +808,14 @@ it("reconnects with a fresh Turnstile token while the conversation and the compo
   });
 });
 
-it("keeps a fresh conversation's starters on screen, but not clickable, while it reconnects", async () => {
+it("keeps a fresh conversation's starters on screen, but not clickable, while it reconnects", async ({
+  reconnects
+}) => {
   const pendingSolves = stubManualTurnstile();
   const starter = page.getByRole("button", { name: "How has he used LLMs in production?" });
   await render(<ChatWidget turnstileSiteKey="site-key" />);
   await openWithTurnstile(pendingSolves);
+  await expect.poll(reconnects.afterNext(tokens)).toHaveLength(1);
   await expect.element(starter).toBeEnabled();
 
   lastRoom().dropSockets();
@@ -791,6 +823,7 @@ it("keeps a fresh conversation's starters on screen, but not clickable, while it
   await expect.element(starter).toBeDisabled();
 
   pendingSolves[1]?.();
+  await expect.poll(reconnects.afterNext(tokens)).toHaveLength(2);
   await starter.click();
   await expect.poll(() => lastRoom().requests).toHaveLength(1);
 });
@@ -809,17 +842,23 @@ it("loads Turnstile only once the visitor opens the chat", async () => {
     .toEqual(["https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"]);
 });
 
-it("keeps retrying a refused socket after each successful open", async () => {
+it("keeps retrying a refused socket after each successful open", async ({ reconnects }) => {
   stubSolvingTurnstile(0);
   refusals = 4;
   await render(<ChatWidget turnstileSiteKey="site-key" />);
-  await openChat();
+  await page.getByRole("button", { name: LAUNCHER }).click();
+  await expect
+    .poll(reconnects.afterNext(tokens), { timeout: 5000 })
+    .toEqual(Array.from({ length: 5 }, (_, i) => `token-${i + 1}`));
+  await expect.element(sendButton()).toBeEnabled();
 
   refusals = 3;
   lastRoom().dropSockets();
   await expect.element(sendButton()).toBeDisabled();
+  await expect
+    .poll(reconnects.afterNext(tokens), { timeout: 5000 })
+    .toEqual(Array.from({ length: 9 }, (_, i) => `token-${i + 1}`));
   await expect.element(sendButton()).toBeEnabled();
-  await expect.poll(tokens).toEqual(Array.from({ length: 9 }, (_, i) => `token-${i + 1}`));
   await expect.element(page.getByText("Something went wrong on my end.")).not.toBeInTheDocument();
 });
 
@@ -836,7 +875,9 @@ it("retries each refusal with a fresh token while Turnstile is slow to solve", a
   await expect.element(sendButton()).toBeEnabled();
 });
 
-it("gives up on a socket the Worker keeps refusing, says chat is unavailable and reports it once", async () => {
+it("gives up on a socket the Worker keeps refusing, says chat is unavailable and reports it once", async ({
+  reconnects
+}) => {
   refusals = Number.POSITIVE_INFINITY;
   vi.stubGlobal("turnstile", {
     render: (_: HTMLElement, options: { "error-callback": (code: string) => void }) => {
@@ -851,13 +892,12 @@ it("gives up on a socket the Worker keeps refusing, says chat is unavailable and
     captureException: (err: Error) => reported.push(err.message),
     register: () => {}
   };
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await render(<ChatWidget turnstileSiteKey="site-key" />);
   await page.getByRole("button", { name: LAUNCHER }).click();
 
   await expect
     .poll(
-      advancing(() => connections.length),
+      reconnects.afterNext(() => connections.length),
       { timeout: 5000 }
     )
     .toBe(5);
@@ -865,8 +905,7 @@ it("gives up on a socket the Worker keeps refusing, says chat is unavailable and
     .element(page.getByText("Something went wrong on my end. Please try again."))
     .toBeVisible();
   await expect.element(sendButton()).toBeDisabled();
-  // Outlasts the 3 s first retry PartySocket would schedule if the connection hadn't stopped.
-  await vi.advanceTimersByTimeAsync(4000);
+  await vi.advanceTimersByTimeAsync(2 * LONGEST_RECONNECT_DELAY_MS);
   expect(connections).toHaveLength(5);
   expect(reported).toEqual(["Turnstile failed with 110200"]);
 });
@@ -941,7 +980,9 @@ it("shows Turnstile's interactive check inside the phone's modal panel and waits
   await expect.element(input()).not.toHaveFocus();
 });
 
-it("hands focus back to the composer only when a solved check on the desktop panel held it", async () => {
+it("hands focus back to the composer only when a solved check on the desktop panel held it", async ({
+  reconnects
+}) => {
   await page.viewport(1024, 768);
   stubChallengingTurnstile([solves, PASSES_WITHOUT_A_CLICK]);
   await render(<ChatWidget turnstileSiteKey="site-key" />);
@@ -958,13 +999,12 @@ it("hands focus back to the composer only when a solved check on the desktop pan
   const options = page.getByRole("button", { name: "Conversation options" });
   options.element().focus();
   lastRoom().dropSockets();
-  await expect.poll(tokens).toEqual(["solved-1", "solved-2"]);
+  await expect.poll(reconnects.afterNext(tokens)).toEqual(["solved-1", "solved-2"]);
   await expect.element(sendButton()).toBeEnabled();
   await expect.element(options).toHaveFocus();
 });
 
-it("times out 15 s after a clicked check goes quiet, then asks again", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it("times out 15 s after a clicked check goes quiet, then asks again", async ({ reconnects }) => {
   stubChallengingTurnstile([options => options["after-interactive-callback"]()]);
   refusals = 1;
   await render(<ChatWidget turnstileSiteKey="site-key" />);
@@ -976,11 +1016,13 @@ it("times out 15 s after a clicked check goes quiet, then asks again", async () 
   await vi.advanceTimersByTimeAsync(1_000);
   await expect.poll(tokens).toEqual([null]);
   await humanCheck().click();
+  await expect.poll(reconnects.afterNext(tokens)).toEqual([null, "solved-2"]);
   await expect.element(sendButton()).toBeEnabled();
-  await expect.poll(tokens).toEqual([null, "solved-2"]);
 });
 
-it("clears the check line when the check fails and the retry passes unseen", async () => {
+it("clears the check line when the check fails and the retry passes unseen", async ({
+  reconnects
+}) => {
   stubChallengingTurnstile([
     options => options["error-callback"]("600010"),
     PASSES_WITHOUT_A_CLICK
@@ -991,8 +1033,8 @@ it("clears the check line when the check fails and the retry passes unseen", asy
   await expect.element(checkStatus()).toHaveTextContent("Quick check before we chat");
   await humanCheck().click();
 
+  await expect.poll(reconnects.afterNext(tokens)).toEqual([null, "solved-2"]);
   await expect.element(sendButton()).toBeEnabled();
-  await expect.poll(tokens).toEqual([null, "solved-2"]);
   await expect.element(checkStatus()).toHaveTextContent("");
 });
 
@@ -1011,7 +1053,9 @@ it("asks for the check again when the visitor closes the panel mid-check and reo
   await expect.poll(tokens).toEqual(["solved-2"]);
 });
 
-it("waits for the panel to reopen before fetching a token for a socket that dropped while closed", async () => {
+it("waits for the panel to reopen before fetching a token for a socket that dropped while closed", async ({
+  reconnects
+}) => {
   const pendingSolves = stubManualTurnstile();
   await render(<ChatWidget turnstileSiteKey="site-key" />);
   await openWithTurnstile(pendingSolves);
@@ -1020,18 +1064,19 @@ it("waits for the panel to reopen before fetching a token for a socket that drop
   await expect.element(panel()).not.toBeInTheDocument();
 
   lastRoom().dropSockets();
-  await new Promise(resolve => setTimeout(resolve, 500));
+  await vi.advanceTimersByTimeAsync(2 * LONGEST_RECONNECT_DELAY_MS);
   expect(pendingSolves).toHaveLength(1);
 
   await page.getByRole("button", { name: LAUNCHER }).click();
   await expect.poll(() => pendingSolves).toHaveLength(2);
   pendingSolves[1]?.();
+  await expect.poll(reconnects.afterNext(tokens)).toEqual(["site-key-token-1", "site-key-token-2"]);
   await expect.element(sendButton()).toBeEnabled();
-  await expect.poll(tokens).toEqual(["site-key-token-1", "site-key-token-2"]);
 });
 
-it("gives up on a Turnstile that never answers after 15 s and retries with a fresh token", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+it("gives up on a Turnstile that never answers after 15 s and retries with a fresh token", async ({
+  reconnects
+}) => {
   const pendingSolves = stubManualTurnstile();
   refusals = 1;
   await render(<ChatWidget turnstileSiteKey="site-key" />);
@@ -1043,6 +1088,6 @@ it("gives up on a Turnstile that never answers after 15 s and retries with a fre
   await vi.advanceTimersByTimeAsync(1);
   await expect.poll(() => pendingSolves).toHaveLength(2);
   pendingSolves[1]?.();
-  await expect.poll(tokens).toEqual([null, "site-key-token-2"]);
+  await expect.poll(reconnects.afterNext(tokens)).toEqual([null, "site-key-token-2"]);
   await expect.element(sendButton()).toBeEnabled();
 });
