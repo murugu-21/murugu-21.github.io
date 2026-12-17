@@ -1,13 +1,11 @@
-import { bindings, type CloudflareConfig, exports, triggers } from "cf/config";
+import { bindings, defineConfig, exports, triggers } from "cf/config";
 
 import * as entrypoint from "./src/server.ts" with { type: "cf-worker" };
 
 const NAME = "murugappan-dev";
 const INBOX = "murugu2001@gmail.com";
 
-// Not defineConfig: its check resolves every export of `entrypoint`, and those read `Env`,
-// which is inferred from this file (cloudflare/workers-sdk#17421).
-export default {
+export default defineConfig({
   worker: {
     name: NAME,
     // Dates from 2026-08-04 turn nodejs_compat on, which `agents` needs (node:crypto,
@@ -55,4 +53,4 @@ export default {
       RateLimiter: exports.durableObject({ storage: "sqlite" })
     }
   }
-} satisfies CloudflareConfig;
+});
