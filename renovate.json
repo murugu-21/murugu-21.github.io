@@ -3,14 +3,9 @@
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests", "schedule:weekly"],
   "packageRules": [
     {
-      "description": "Each @effect/tsgo release supports only the TypeScript versions its README lists, so bun run check:effect fails if typescript moves alone. Set typescript by hand to a version the new @effect/tsgo lists.",
+      "description": "Each @effect/tsgo release supports only the TypeScript versions its README lists, and bun run check:effect fails on any other.",
       "matchPackageNames": ["typescript", "@astrojs/ts-content-mapper", "@effect/tsgo"],
       "groupName": "typescript"
-    },
-    {
-      "description": "Temporary until TypeScript 7.1 is released. typescript is on a 7.1 prerelease, and @effect/tsgo accepts only the prereleases it lists, so pin typescript by hand to one of those when an @effect/tsgo update lands.",
-      "matchPackageNames": ["typescript"],
-      "enabled": false
     },
     {
       "matchPackageNames": ["astro", "@astrojs/compiler-rs"],

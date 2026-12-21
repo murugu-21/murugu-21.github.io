@@ -66,9 +66,9 @@ Bun installs each package's dependencies into its own `node_modules` (`linker = 
 - Before the first run, install Chromium with `bunx playwright install --only-shell chromium` and set up Python with `uv sync --locked --project apps/tts`.
 - `bun run test:live` runs the tests that call the real DeepSeek API. They cost money, so the normal run skips them.
 - Bun installs packages, but Node runs Astro, `cf`, Vitest and `tsc`.
-- The type checker is a TypeScript 7.1 prerelease. Point your editor at the TypeScript 7 language service.
+- The type checker is TypeScript 7, so point your editor at the TypeScript 7 language service.
 - `bun run check:effect` runs Effect's diagnostics (`@effect/tsgo`) over `apps/api`. It fails on every Effect error and warning, and the plugin entry in `apps/api/tsconfig.json` raises more rules to errors. Without that entry it checks nothing and passes.
-- Each `@effect/tsgo` release supports only the TypeScript versions its README lists, so `typescript` is pinned to one of them. Renovate doesn't bump `typescript` (`renovate.json`), so Renovate's `@effect/tsgo` PR fails until you set `typescript` to a version the new `@effect/tsgo` lists.
+- Each `@effect/tsgo` release supports only the TypeScript versions its README lists, so `typescript` is pinned to one of them. Renovate bumps `typescript`, `@effect/tsgo` and `@astrojs/ts-content-mapper` in one PR (`renovate.json`). If that PR fails `check:effect`, set `typescript` by hand to a version the new `@effect/tsgo` lists, or wait for an `@effect/tsgo` release that lists the new `typescript`.
 - Oxlint and oxfmt cover TypeScript, JSON and Markdown. Oxfmt also formats `.astro` templates and sorts their Tailwind classes. Biome lints `.astro` templates and lints and formats CSS, which oxc can't parse (`biome.jsonc`).
 - `tooling/oxlint/anti-slop/` is a vendored subset of [dmmulroy/anti-slop](https://github.com/dmmulroy/anti-slop), owned and linted as repo code. `UPSTREAM.md` there names the commit it came from, says how to copy another rule in, and lists what differs from upstream.
 - Astro deletes a line break beside a tag or `{expression}`, so `on\n<a>` renders as `on<a>`. Write the space as `{" "}` at the end of the line. `tooling/astro-whitespace.test.ts` fails on a line break that joins two words and on a space just inside an inline element.
