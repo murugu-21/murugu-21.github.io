@@ -99,9 +99,6 @@ export default defineConfig({
         ],
         test: {
           name: "workers",
-          // With the cache on, the pool sends each later test file every cached module in one
-          // WebSocket message, which workerd rejects as too large (1009).
-          fsModuleCache: false,
           isolate: false,
           tags: [
             {
