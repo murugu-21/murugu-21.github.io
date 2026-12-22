@@ -717,6 +717,8 @@ export default {
         "vitest/no-standalone-expect": "error",
         // Vitest's expect(value, message) takes a second argument.
         "vitest/valid-expect": ["error", { maxArgs: 2 }],
+        "vitest/no-disabled-tests": "error",
+        "vitest/no-focused-tests": "error",
         "vitest/no-restricted-matchers": [
           "error",
           {
