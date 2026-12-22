@@ -1,11 +1,20 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "permissions": [
+    { "action": "shell", "resource": "*bun run *deploy*", "effect": "ask" },
+    { "action": "shell", "resource": "*cf deploy*", "effect": "ask" },
+    { "action": "shell", "resource": "*db:migrate", "effect": "ask" },
+    { "action": "shell", "resource": "*cf workers secrets*", "effect": "ask" },
+    { "action": "shell", "resource": "*test:live*", "effect": "ask" },
+    { "action": "shell", "resource": "*--tags-filter=live*", "effect": "ask" },
+    { "action": "shell", "resource": "git * --no-verify*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit -n*", "effect": "deny" },
+    { "action": "shell", "resource": "git commit * -n", "effect": "deny" },
     { "action": "external_directory", "resource": "/tmp/*", "effect": "deny" },
     { "action": "external_directory", "resource": "/private/tmp/*", "effect": "deny" },
     { "action": "edit", "resource": "*tooling/agents/*", "effect": "deny" },
-    { "action": "edit", "resource": "*.opencode/*", "effect": "deny" },
+    { "action": "edit", "resource": "*.claude/settings*.json", "effect": "deny" },
     { "action": "edit", "resource": "*opencode.json", "effect": "deny" },
-    { "action": "edit", "resource": "*.claude/settings*.json", "effect": "deny" }
+    { "action": "edit", "resource": "*.opencode/*", "effect": "deny" }
   ]
 }

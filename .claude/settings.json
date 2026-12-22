@@ -1,11 +1,21 @@
 {
   "permissions": {
+    "ask": [
+      "Bash(*bun run *deploy*)",
+      "Bash(*cf deploy*)",
+      "Bash(*db:migrate)",
+      "Bash(*cf workers secrets*)",
+      "Bash(*test:live*)",
+      "Bash(*--tags-filter=live*)"
+    ],
     "deny": [
+      "Bash(git * --no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git commit * -n)",
       "Edit(//tmp/**)",
       "Edit(//private/tmp/**)",
       "Edit(/tooling/agents/**)",
-      "Edit(/.claude/settings.json)",
-      "Edit(/.claude/settings.local.json)",
+      "Edit(/.claude/settings*.json)",
       "Edit(/opencode.json)",
       "Edit(/.opencode/**)"
     ]
