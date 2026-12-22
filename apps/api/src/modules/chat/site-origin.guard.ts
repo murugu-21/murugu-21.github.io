@@ -1,4 +1,4 @@
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import type { AppEnv } from "#src/common/app-env.ts";
 import { isOwnOrigin } from "#src/common/http/public-origin.ts";

@@ -1,4 +1,4 @@
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import { READ_POLICY } from "@murugappan/contracts/api/quotas.ts";
 import type { ApiEnv } from "#src/common/app-env.ts";

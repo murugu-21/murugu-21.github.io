@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import { CONTACT_DAILY_PER_CLIENT, ContactRequest } from "@murugappan/contracts/api/contact.ts";
 import { CONTACT_POLICY } from "@murugappan/contracts/api/quotas.ts";

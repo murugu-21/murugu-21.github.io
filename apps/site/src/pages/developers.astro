@@ -547,6 +547,8 @@ Retry-After: 39122</code></pre>
         schemas, inlined), so a client can validate <code>structuredContent</code> without fetching
         anything else. Recoverable problems such as an unknown slug, a bad email or a spent
         allowance come back as tool execution errors (<code>isError</code>), not as protocol errors.
+      </p>
+      <p>
         Arguments that fail a tool's <code>inputSchema</code> are reported field by field, for
         example <code>{MCP_VALIDATION_ERROR}</code>.
       </p>

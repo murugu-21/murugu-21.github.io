@@ -1,4 +1,4 @@
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 import type { z } from "zod";
 
 import type { AppEnv } from "#src/common/app-env.ts";

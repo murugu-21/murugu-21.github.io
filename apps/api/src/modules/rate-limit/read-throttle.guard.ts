@@ -1,4 +1,4 @@
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import { READ_CACHE_MINUTES } from "@murugappan/contracts/api/quotas.ts";
 

@@ -14,9 +14,8 @@
       "ignore": ["public/**"]
     },
     "apps/api": {
-      // No knip plugin knows cf, which loads the config by name and the Worker's exports by
-      // config.
-      "entry": ["cloudflare.config.ts", "test/cloudflare.config.ts", "src/server.ts"],
+      // knip's Cloudflare plugin finds only the config at the package root.
+      "entry": ["test/cloudflare.config.ts"],
       // The tsconfig plugin name that @effect/tsgo (a root dependency) reads, not a package.
       "ignoreDependencies": ["@effect/language-service"]
     },

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseRange } from "#src/modules/audio/byte-range.ts";
@@ -20,7 +20,7 @@ describe("parseRange", () => {
     expect(parseRange(header, 100)).toEqual(expected);
   });
 
-  it("returns only non-empty ranges inside the object, and serves any byte a range names", () => {
+  it("returns only non-empty ranges inside the object, and serves any byte a range names", async () => {
     const position = fc.oneof(
       fc.constant(""),
       fc.nat(300).map(String),
@@ -30,7 +30,7 @@ describe("parseRange", () => {
       fc.tuple(position, position).map(([first, last]) => `bytes=${first}-${last}`),
       fc.string()
     );
-    fc.assert(
+    await fc.assert(
       fc.property(header, fc.nat(200), (h, size) => {
         const range = parseRange(h, size);
         if (range === null || range === "unsatisfiable") return;
@@ -43,7 +43,7 @@ describe("parseRange", () => {
         });
       })
     );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.nat(199), fc.nat(199), (first, extra) => {
         const size = first + 1 + extra;
         expect(parseRange(`bytes=${first}-${first}`, size)).toEqual({ offset: first, length: 1 });

@@ -1,5 +1,5 @@
 import { INVALID_REQUEST } from "@modelcontextprotocol/server";
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import type { AppEnv } from "#src/common/app-env.ts";
 

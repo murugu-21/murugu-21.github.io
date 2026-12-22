@@ -1,4 +1,4 @@
-import { defineMiddleware } from "hono/factory";
+import { defineMiddleware } from "hono/handler";
 
 import type { AppEnv } from "#src/common/app-env.ts";
 import { passesTurnstile } from "#src/modules/chat/turnstile.client.ts";

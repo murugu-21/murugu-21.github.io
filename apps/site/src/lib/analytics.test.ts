@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, assert, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { parseHTML } from "linkedom";
 import type { PostHogConfig } from "posthog-js/dist/module.slim";
@@ -348,7 +348,7 @@ describe("initAnalytics", () => {
 
   it("delivers every event once, in order, whichever events the SDK load lands between", async () => {
     await fc.assert(
-      fc.asyncProperty(
+      fc.property(
         fc.scheduler(),
         fc.array(fc.constantFrom("chat_open", "listen_pause", "chat_restart"), {
           maxLength: 6

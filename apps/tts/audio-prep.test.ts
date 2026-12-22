@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { packSentences, spokenHash } from "./audio-prep.ts";
@@ -21,13 +21,13 @@ describe("packSentences", () => {
     expect(packSentences("Why? Because! Fine.", 14)).toEqual(["Why? Because!", "Fine."]);
   });
 
-  it("loses no text, overruns max only with one sentence, and leaves no two chunks mergeable", () => {
+  it("loses no text, overruns max only with one sentence, and leaves no two chunks mergeable", async () => {
     const word = fc.stringMatching(/^[a-z]{1,9}$/);
     const sentence = fc
       .tuple(fc.array(word, { minLength: 1, maxLength: 12 }), fc.constantFrom(".", "!", "?"))
       .map(([words, end]) => words.join(" ") + end);
     const firstSentence = (chunk: string) => chunk.slice(0, chunk.search(/[.!?]/) + 1);
-    fc.assert(
+    await fc.assert(
       fc.property(
         fc.array(sentence, { minLength: 1, maxLength: 20 }),
         fc.nat(120),

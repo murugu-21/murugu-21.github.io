@@ -42,7 +42,7 @@ export function maskReferrers(event: CaptureResult | null): CaptureResult | null
 }
 
 export const postHogConfig = (host: string): Partial<PostHogConfig> => ({
-  __extensionClasses: extensions,
+  extensionClasses: extensions,
   api_host: host.replace(/\/$/, ""),
   // the toolbar needs PostHog's real domain, not the proxy
   ui_host: "https://us.posthog.com",

@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import { alignWords } from "./align-words.ts";
@@ -85,7 +85,7 @@ describe("alignWords", () => {
     expect(words?.[4]).toEqual({ w: "far", s: 13.5, e: 14 });
   });
 
-  it("times every word of the text inside the block, in order, whatever whisper heard", () => {
+  it("times every word of the text inside the block, in order, whatever whisper heard", async () => {
     const word = fc.stringMatching(/^[a-z]{1,8}$/);
     const time = fc.double({ min: -2, max: 6, noNaN: true });
     const heardAt = fc
@@ -101,7 +101,7 @@ describe("alignWords", () => {
     const rows = fc
       .array(row, { minLength: 1, maxLength: 30 })
       .filter(all => all.filter(r => r.kept).length >= all.length * 0.6);
-    fc.assert(
+    await fc.assert(
       fc.property(rows, all => {
         const tokens = all.map(r => r.word);
         const whisper = all.flatMap(r => [
