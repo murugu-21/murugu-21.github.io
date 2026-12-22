@@ -179,6 +179,9 @@ export function apiClient({
   );
 }
 
+export const singleMethodRoutes = <R extends { method: string }>(routes: R[]): R[] =>
+  routes.filter(r => r.method !== "ALL");
+
 export const roomName = (label: string) => label.padEnd(21, "-");
 
 const SiteverifyCall = z.object({

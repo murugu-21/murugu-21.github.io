@@ -8,8 +8,10 @@ import {
   OpenSourceList,
   SkillsResponse
 } from "@murugappan/contracts/api/dataset.ts";
+import { VERSIONED_API_BASE } from "@murugappan/contracts/api/routes.ts";
 import { ApiVersions } from "@murugappan/contracts/api/versioning.ts";
 import { appLayer } from "#src/app.module.ts";
+import { createApp } from "#src/app.ts";
 import { PostsRepository } from "#src/modules/posts/posts.repository.ts";
 import {
   ContactLimitReached,
@@ -22,6 +24,7 @@ import {
   fetchWorker,
   readJson,
   recordingEmail,
+  singleMethodRoutes,
   type JsonBody
 } from "./fixtures";
 
@@ -127,6 +130,26 @@ describe("path versioning", () => {
     ]) {
       expect(exposed, name).toContain(name);
     }
+  });
+});
+
+describe("the shared API stack", () => {
+  it("answers every route under /api/v1 with the version and rate-limit headers", async () => {
+    const routes = new Set(
+      singleMethodRoutes(createApp().routes)
+        .filter(r => r.path.startsWith(`${VERSIONED_API_BASE}/`))
+        .map(r => `${r.method} ${r.path}`)
+    );
+    const stamped = await Promise.all(
+      [...routes].map(async route => {
+        const [method, path = ""] = route.split(" ");
+        const res = await fetchWorker(path.replaceAll(/:\w+/g, "x"), { method });
+        const policy = res.headers.has("RateLimit-Policy") ? "RateLimit-Policy" : "none";
+        return `${route}: ${res.headers.get("API-Version")} ${policy}`;
+      })
+    );
+    expect(stamped).toEqual([...routes].map(route => `${route}: 1.0.1 RateLimit-Policy`));
+    expect(stamped).toContain("POST /api/v1/contact: 1.0.1 RateLimit-Policy");
   });
 });
 

@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import { apiController } from "#src/modules/api/api.controller.ts";
 import { buildOpenApiDocument } from "#src/modules/openapi/openapi-document.ts";
 import { API_PATHS, VERSIONED_API_BASE } from "@murugappan/contracts/api/routes.ts";
+import { singleMethodRoutes } from "#test/fixtures.ts";
 
 describe("buildOpenApiDocument", () => {
   const doc = buildOpenApiDocument("https://murugappan.dev");
@@ -20,10 +21,9 @@ describe("buildOpenApiDocument", () => {
 
   /* oxlint-disable tests/observe-behaviour -- relation: spec paths against the router's own table */
   it("documents exactly the paths and methods the router serves", () => {
-    // ALL is middleware or the 404.
-    const served = apiController.routes
-      .filter(r => r.method !== "ALL")
-      .map(r => `${r.method} ${VERSIONED_API_BASE}${r.path.replaceAll(/:(\w+)/g, "{$1}")}`);
+    const served = singleMethodRoutes(apiController.routes).map(
+      r => `${r.method} ${VERSIONED_API_BASE}${r.path.replaceAll(/:(\w+)/g, "{$1}")}`
+    );
     const documented = Object.entries(doc.paths).flatMap(([path, item]) =>
       Object.keys(item).map(method => `${method.toUpperCase()} ${path}`)
     );
