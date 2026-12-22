@@ -230,8 +230,8 @@ it("sends a question with Enter and streams the reply after the tool step", asyn
 
   await userEvent.type(input(), "  Where does he work?  {Enter}");
 
+  await expect.poll(() => lastRoom().requests).toHaveLength(1);
   const room = lastRoom();
-  await expect.poll(() => room.requests).toHaveLength(1);
   expect(room.requests[0]).toMatchObject({
     trigger: "submit-message",
     page: "/",
@@ -522,6 +522,7 @@ it("waits while another tab's turn streams into the same room", async () => {
   await openChat();
   const starter = page.getByRole("button", { name: "How has he used LLMs in production?" });
   await expect.element(starter).toBeVisible();
+  await expect.poll(() => rooms.size).toBe(1);
 
   lastRoom().resumeElsewhere("other-tab");
   await expect.element(sendButton()).toBeDisabled();
@@ -995,6 +996,7 @@ it("hands focus back to the composer only when a solved check on the desktop pan
 
   await expect.element(sendButton()).toBeEnabled();
   await expect.element(input()).toHaveFocus();
+  await expect.poll(tokens).toEqual(["solved-1"]);
 
   const options = page.getByRole("button", { name: "Conversation options" });
   options.element().focus();
@@ -1060,6 +1062,7 @@ it("waits for the panel to reopen before fetching a token for a socket that drop
   await render(<ChatWidget turnstileSiteKey="site-key" />);
   await openWithTurnstile(pendingSolves);
   await expect.element(sendButton()).toBeEnabled();
+  await expect.poll(tokens).toEqual(["site-key-token-1"]);
   await userEvent.keyboard("{Escape}");
   await expect.element(panel()).not.toBeInTheDocument();
 
