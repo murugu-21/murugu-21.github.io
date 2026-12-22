@@ -714,24 +714,21 @@ export default {
         "tests/observe-behaviour": "error",
         "vitest/consistent-test-it": ["error", { fn: "it" }],
         "vitest/no-conditional-expect": "error",
+        "vitest/no-disabled-tests": "error",
+        "vitest/no-focused-tests": "error",
         "vitest/no-standalone-expect": "error",
         // Vitest's expect(value, message) takes a second argument.
         "vitest/valid-expect": ["error", { maxArgs: 2 }],
-        "vitest/no-disabled-tests": "error",
-        "vitest/no-focused-tests": "error",
         "vitest/no-restricted-matchers": [
           "error",
           {
-            toBeDefined:
-              "Passes for any value. Assert the literal value (see CODING_STANDARDS.md › Tests).",
-            toBeTruthy:
-              "Passes for any value. Assert the literal value, e.g. toBe(true) (see CODING_STANDARDS.md › Tests).",
-            toBeFalsy:
-              "Passes for undefined. Assert the literal value, e.g. toBe(false) (see CODING_STANDARDS.md › Tests).",
+            toBeDefined: "Passes for any value. Assert the literal value.",
+            toBeTruthy: "Passes for any value. Assert the literal value, e.g. toBe(true).",
+            toBeFalsy: "Passes for undefined. Assert the literal value, e.g. toBe(false).",
             toHaveBeenCalled:
-              "Asserts only that a call happened. Assert the payload with toHaveBeenCalledWith or the state after the call (see CODING_STANDARDS.md › Tests).",
+              "Asserts only that a call happened. Assert the payload with toHaveBeenCalledWith or the state after the call.",
             toHaveBeenCalledTimes:
-              "Asserts only that calls happened. Assert the payloads via fn.mock.calls (see CODING_STANDARDS.md › Tests)."
+              "Asserts only that calls happened. Assert the payloads via fn.mock.calls."
           }
         ]
       }

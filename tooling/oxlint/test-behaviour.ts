@@ -449,18 +449,17 @@ export default {
       meta: {
         type: "problem",
         docs: {
-          description:
-            "Tests must observe behaviour (see the Tests section of CODING_STANDARDS.md)."
+          description: "Tests must observe behaviour."
         },
         messages: {
           noSubjectCall:
-            "This test never calls the code under test in its body, so it cannot fail for a defect. Call the subject with a concrete input here (see the Tests section of CODING_STANDARDS.md).",
+            "This test never calls the code under test in its body, so it cannot fail for a defect. Call the subject with a concrete input here.",
           noStrongAssertion:
-            "No assertion here would fail if the code under test returned undefined. Compare the observed output against a literal expected value (see the Tests section of CODING_STANDARDS.md).",
+            "No assertion here would fail if the code under test returned undefined. Compare the observed output against a literal expected value.",
           expectedFromSubject:
-            "The expected value comes from `{{name}}` in the code under test, so it changes with the code and can't catch a defect. Write the literal value (see the Tests section of CODING_STANDARDS.md).",
+            "The expected value comes from `{{name}}` in the code under test, so it changes with the code and can't catch a defect. Write the literal value.",
           stringKeyAccess:
-            '`["{{name}}"]` reads a member by string key, which skips TypeScript\'s `private` check. Drive the code through its public API (see the Tests section of CODING_STANDARDS.md).'
+            '`["{{name}}"]` reads a member by string key, which skips TypeScript\'s `private` check. Drive the code through its public API.'
         }
       },
       create(context) {
