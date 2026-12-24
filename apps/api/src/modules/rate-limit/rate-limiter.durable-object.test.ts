@@ -220,6 +220,19 @@ describe("contact slots", () => {
     });
   });
 
+  it("gives a refunded slot back to the client and the site, and never more than was spent", async () => {
+    await inLimiter("contact-refund", instance => {
+      const client = visitorKey("8.8.4.4");
+      instance.takeContactSlot(client);
+      instance.takeContactSlot(client);
+      instance.refundContactSlot(client);
+      expect(instance.contactUsage(client)).toEqual({ clientRemaining: 2, globalRemaining: 19 });
+      instance.refundContactSlot(client);
+      instance.refundContactSlot(client);
+      expect(instance.contactUsage(client)).toEqual({ clientRemaining: 3, globalRemaining: 20 });
+    });
+  });
+
   it("reports the remaining allowance without spending any of it", async () => {
     await inLimiter("contact-usage", instance => {
       expect(instance.contactUsage(visitorKey("6.6.6.6"))).toEqual({

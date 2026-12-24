@@ -1,10 +1,12 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { Effect } from "effect";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import { CONTACT_DAILY_PER_CLIENT } from "@murugappan/contracts/api/contact.ts";
 import { READ_QUOTA } from "@murugappan/contracts/api/quotas.ts";
+import { QuotaUnavailable } from "#src/modules/rate-limit/contact-quota.repository.ts";
 import { resetStore } from "#src/modules/rate-limit/read-quota.store.ts";
-import { apiClient, fetchWorker, readJson } from "./fixtures";
+import { apiClient, capturedErrors, fakeContactQuota, fetchWorker, readJson } from "./fixtures";
 
 beforeEach(resetStore);
 
@@ -140,5 +142,37 @@ describe("contact limiting through the worker", () => {
       expect(res.headers.get("X-RateLimit-Remaining")).toBe("3");
     }
     expect((await contact.$post({ json: validMessage })).status).toBe(202);
+  });
+
+  it("does not spend a slot on a message it could not deliver", async () => {
+    const logged = capturedErrors();
+    const down = { send: () => Promise.reject(new Error("relay down")) };
+    const ip = "198.51.100.22";
+    const { contact } = apiClient({ ip, env: { email: down } }).api.v1;
+    for (let i = 0; i < CONTACT_DAILY_PER_CLIENT + 1; i++) {
+      expect((await contact.$post({ json: validMessage })).status).toBe(503);
+    }
+    expect(logged).toHaveBeenCalledWith("contact email failed", new Error("relay down"));
+    const delivered = await apiClient({ ip }).api.v1.contact.$post({ json: validMessage });
+    expect(delivered.status).toBe(202);
+    expect(delivered.headers.get("X-RateLimit-Remaining")).toBe("2");
+  });
+
+  it("still reports the failed delivery when the slot can't be refunded", async () => {
+    const logged = capturedErrors();
+    const effectLog = vi.spyOn(console, "log").mockImplementation(() => {});
+    onTestFinished(() => effectLog.mockRestore());
+    const limiterDown = new Error("limiter down");
+    const res = await apiClient({
+      ip: "198.51.100.23",
+      env: { email: { send: () => Promise.reject(new Error("relay down")) } },
+      layer: fakeContactQuota({
+        take: () => Effect.succeed({ clientRemaining: 2, globalRemaining: 19 }),
+        refund: () => Effect.fail(new QuotaUnavailable({ cause: limiterDown }))
+      })
+    }).api.v1.contact.$post({ json: validMessage });
+    expect(res.status).toBe(503);
+    expect(logged).toHaveBeenCalledWith("contact email failed", new Error("relay down"));
+    expect(effectLog.mock.calls.flat().join(" ")).toContain("contact slot refund failed");
   });
 });

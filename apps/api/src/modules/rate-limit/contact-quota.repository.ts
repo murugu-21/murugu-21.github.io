@@ -21,6 +21,7 @@ export class ContactQuotaRepository extends Context.Service<
   ContactQuotaRepository,
   {
     take(client: VisitorKey): Effect.Effect<ContactUsage, ContactLimitReached | QuotaUnavailable>;
+    refund(client: VisitorKey): Effect.Effect<void, QuotaUnavailable>;
     usage(client: VisitorKey): Effect.Effect<ContactUsage, QuotaUnavailable>;
   }
 >()("@murugappan/api/ContactQuotaRepository") {
@@ -35,6 +36,12 @@ export class ContactQuotaRepository extends Context.Service<
         return yield* new ContactLimitReached({ scope: slot.scope, usage: slot });
       }
       return slot;
+    }),
+    refund: Effect.fn("ContactQuotaRepository.refund")(function* (client: VisitorKey) {
+      yield* Effect.tryPromise({
+        try: () => globalLimiter().refundContactSlot(client),
+        catch: cause => new QuotaUnavailable({ cause })
+      });
     }),
     usage: Effect.fn("ContactQuotaRepository.usage")(function* (client: VisitorKey) {
       return yield* Effect.tryPromise({

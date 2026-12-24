@@ -35,6 +35,14 @@ export class ContactService extends Context.Service<
       const mail = yield* MailService;
       const quota = yield* ContactQuotaRepository;
       const sender = yield* Effect.result(mail.sender);
+      const refund = (client: VisitorKey) =>
+        quota
+          .refund(client)
+          .pipe(
+            Effect.catchTag("QuotaUnavailable", ({ cause }) =>
+              Effect.logError("contact slot refund failed", cause)
+            )
+          );
       return {
         deliver: Result.match(sender, {
           onFailure: notConfigured =>
@@ -44,7 +52,7 @@ export class ContactService extends Context.Service<
           onSuccess: send =>
             Effect.fn("ContactService.deliver")(function* ({ client, message }: Delivery) {
               const usage = yield* quota.take(client);
-              yield* send(message);
+              yield* send(message).pipe(Effect.tapError(() => refund(client)));
               return usage;
             })
         }),

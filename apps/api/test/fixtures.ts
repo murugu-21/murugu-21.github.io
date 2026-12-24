@@ -122,7 +122,12 @@ export function capturedErrors() {
 export function fakeContactQuota(quota: Partial<ContactQuotaRepository["Service"]>): AppLayer {
   const unexpected = () => Effect.die(new Error("this test did not fake that quota call"));
   return appLayer(
-    Layer.succeed(ContactQuotaRepository, { take: unexpected, usage: unexpected, ...quota })
+    Layer.succeed(ContactQuotaRepository, {
+      take: unexpected,
+      refund: unexpected,
+      usage: unexpected,
+      ...quota
+    })
   );
 }
 

@@ -194,6 +194,15 @@ export class RateLimiter extends DurableObject<Env> {
     };
   }
 
+  public refundContactSlot(client: VisitorKey): void {
+    const day = this.today();
+    this.sql.exec(
+      `UPDATE contact_counters SET count = count - 1 WHERE key IN (?, ?) AND count > 0`,
+      `${day}:client:${client}`,
+      `${day}:global`
+    );
+  }
+
   public contactUsage(client: VisitorKey): ContactUsage {
     const day = this.today();
     return this.remaining({
