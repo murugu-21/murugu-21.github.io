@@ -44,6 +44,8 @@ Then put Cloudflare's always-passing visible test key, `PUBLIC_TURNSTILE_SITE_KE
 
 Things to know:
 
+- If a lead's email fails or isn't configured, the room retries it within 5 minutes, then at growing gaps of up to a day, until it sends or the conversation expires. The Agents SDK's Tasks does the retrying. Another capture changes the details the next retry sends, not when it runs.
+- A room's history is read only if D1's `rooms` table has the room, because asking a Durable Object anything creates it. If D1 is down, the read goes to the room. If D1 rejected the row when the visitor connected, their history looks empty until they reconnect.
 - After changing `DEEPSEEK_MODEL`, run `bun run test:live` before pushing. It checks that the new model really emails a lead instead of only saying it did.
 - Production needs a Turnstile widget in Managed mode for `murugappan.dev`, its secret as the `TURNSTILE_SECRET_KEY` secret, and its site key as `PUBLIC_TURNSTILE_SITE_KEY` in the production build.
 - `agents` and `@cloudflare/ai-chat` are pinned to exact versions because minor releases break them. Read their changelogs before upgrading.

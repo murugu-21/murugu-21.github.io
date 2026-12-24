@@ -4,6 +4,7 @@ import {
   type OnChatMessageOptions
 } from "@cloudflare/ai-chat";
 import { getCurrentAgent, type Connection, type ConnectionContext } from "agents";
+import type { TaskHandlers, TaskStep } from "agents/tasks";
 import {
   createUIMessageStream,
   createUIMessageStreamResponse,
@@ -25,6 +26,7 @@ import {
   type Notice
 } from "@murugappan/contracts/chat.ts";
 import { lenient } from "@murugappan/utils/json.ts";
+import { nonEmpty } from "@murugappan/utils/text.ts";
 import { messageText } from "@murugappan/utils/ui-message.ts";
 import { LLMS_TXT } from "#src/common/content.ts";
 import { configured } from "#src/common/env.client.ts";
@@ -50,9 +52,16 @@ function expiryTime(lastSeen: number): number {
 
 const EXPIRY_CALLBACK = "expireConversation" satisfies keyof ChatRoom;
 
+const UNTIL_EXPIRY = { limit: Number.MAX_SAFE_INTEGER, delay: "5 minutes" } as const;
+
 const RequestBody = z.object({ page: lenient(z.string()) });
 const Timestamp = z.number();
 const ConnectionVisitor = z.object({ visitor: VisitorKey });
+const StoredLead = z.object({
+  name: z.string().nullable().transform(nonEmpty),
+  contact: z.string(),
+  summary: z.string()
+});
 const StoredVisitor = z.object({
   visitor_country: z.string().nullable().default(null),
   visitor_ip: z.string().nullable().default(null),
@@ -77,10 +86,6 @@ function noticeResponse(notice: Notice): Response {
     })
   });
 }
-
-type LeadEmail =
-  | { status: "sent" | "already sent" | "not configured" }
-  | { status: "failed"; cause: unknown };
 
 type TurnCall = {
   writer: UIMessageStreamWriter<JarvisMessage>;
@@ -113,6 +118,11 @@ function clientSafeChunk(
 export class ChatRoom extends AIChatAgent<Env> {
   public maxPersistedMessages = 200;
   public messageConcurrency = "drop" as const;
+  public override readonly taskDefinitions = {
+    "email-lead": async (_input: null, step: TaskStep) => {
+      await step.do("send", { retries: UNTIL_EXPIRY }, () => this.emailLatestLead());
+    }
+  } satisfies TaskHandlers;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -326,32 +336,21 @@ export class ChatRoom extends AIChatAgent<Env> {
 
   private async captureLead(lead: Lead): Promise<void> {
     this.storeLead(lead);
-    const email = await this.emailLeadOnce(lead);
-    if (email.status === "not configured") {
-      console.error({ event: "opportunity email skipped", reason: "no EMAIL binding or inbox" });
-    }
-    if (email.status === "failed") {
-      console.error({ event: "opportunity email failed", err: email.cause });
-    }
+    await this.tasks.run("email-lead", null, { idempotencyKey: "email-lead" });
   }
 
-  private async emailLeadOnce(lead: Lead): Promise<LeadEmail> {
-    const kv = this.ctx.storage.kv;
-    if (kv.get("lead_captured") !== undefined) return { status: "already sent" };
-    const mailer = contactMailer(this.env);
-    if (!mailer) return { status: "not configured" };
-    // Claimed before the send: two captures in one step run in parallel.
-    kv.put("lead_captured", new Date().toISOString());
+  private async emailLatestLead(): Promise<void> {
     try {
+      const mailer = contactMailer(this.env);
+      if (!mailer) throw new Error("no EMAIL binding or inbox");
       await sendOpportunityEmail({
         ...mailer,
-        lead,
+        lead: this.latestLead(),
         transcript: this.history()
       });
-      return { status: "sent" };
     } catch (cause) {
-      kv.delete("lead_captured");
-      return { status: "failed", cause };
+      console.error({ event: "opportunity email failed", err: cause });
+      throw cause;
     }
   }
 
@@ -417,6 +416,13 @@ export class ChatRoom extends AIChatAgent<Env> {
       lead.summary,
       Date.now()
     );
+  }
+
+  private latestLead(): Lead {
+    const [row] = this.ctx.storage.sql
+      .exec(`SELECT name, contact, summary FROM leads ORDER BY id DESC LIMIT 1`)
+      .toArray();
+    return StoredLead.parse(row);
   }
 
   private history(): ChatHistoryEntry[] {

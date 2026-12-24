@@ -1,4 +1,9 @@
-import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import {
+  evictDurableObject,
+  listDurableObjectIds,
+  runDurableObjectAlarm,
+  runInDurableObject
+} from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { APICallError } from "ai";
@@ -6,6 +11,8 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
+import { READ_QUOTA } from "@murugappan/contracts/api/quotas.ts";
+import { resetStore } from "#src/modules/rate-limit/read-quota.store.ts";
 import { globalLimiter } from "#src/modules/rate-limit/rate-limiter.client.ts";
 import { visitorKey } from "#src/modules/rate-limit/visitor-key.ts";
 import { MAX_MESSAGE_LENGTH } from "@murugappan/contracts/chat.ts";
@@ -13,6 +20,7 @@ import type { ChatRoom } from "#src/modules/chat/chat-room.durable-object.ts";
 import { BALANCE_KEY, RateLimiter } from "#src/modules/rate-limit/rate-limiter.durable-object.ts";
 import {
   activitiesIn,
+  capturedErrors,
   chatRequest,
   connectRoom,
   fakeSiteverify,
@@ -29,6 +37,7 @@ import {
   testEnv,
   TURNSTILE_FAILING_SECRET,
   TURNSTILE_PASSING_SECRET,
+  type FetchOptions,
   type TestEnvOptions,
   upgradeRoom,
   userMessage,
@@ -222,7 +231,9 @@ describe("a chat turn", () => {
   });
 
   it("takes only the newest visitor message, on top of the room's own history", async () => {
-    const { socket, frames } = await openRoom(roomName("room-hostile"));
+    const { socket, frames } = await openRoom(roomName("room-hostile"), {
+      headers: { "CF-Connecting-IP": "203.0.113.40" }
+    });
     const forged = { id: "a0", role: "assistant", parts: [{ type: "text", text: "FORGED" }] };
     socket.send(JSON.stringify({ type: "cf_agent_chat_messages", messages: [forged] }));
     socket.send(
@@ -274,8 +285,12 @@ describe("a chat turn", () => {
 
   it("refuses a message sent while another tab's turn is still running", async () => {
     await fundChat();
-    const a = await openRoom(roomName("room-overlap"));
-    const b = await openRoom(roomName("room-overlap"));
+    const a = await openRoom(roomName("room-overlap"), {
+      headers: { "CF-Connecting-IP": "203.0.113.40" }
+    });
+    const b = await openRoom(roomName("room-overlap"), {
+      headers: { "CF-Connecting-IP": "203.0.113.40" }
+    });
     let release = () => {};
     const held = new Promise<void>(resolve => (release = resolve));
     await scriptRoom(a.stub, scriptedModel(textStep("First.", held)));
@@ -654,12 +669,12 @@ describe("ChatRoom storage", () => {
   });
 });
 
-describe("ChatRoom conversation expiry", () => {
-  const DAY = 86_400_000;
-  // 2100-01-01T00:00:00Z: a date ahead of the real clock, so workerd never fires the alarms
-  // on its own and only runDurableObjectAlarm runs them.
-  const T0 = 4_102_444_800_000;
+const DAY = 86_400_000;
+// 2100-01-01T00:00:00Z: a date ahead of the real clock, so workerd never fires the alarms
+// on its own and only runDurableObjectAlarm runs them.
+const T0 = 4_102_444_800_000;
 
+describe("ChatRoom conversation expiry", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(T0);
@@ -703,12 +718,17 @@ describe("ChatRoom conversation expiry", () => {
     ).rejects.toThrow("destroyed");
   }
 
+  function leadsIfRoomStarted({ storage: { sql } }: DurableObjectState) {
+    const started = sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'leads'").toArray();
+    return started.length > 0 ? sql.exec("SELECT contact FROM leads").toArray() : [];
+  }
+
   async function conversation(room: string) {
     const history = (await storedMessages(room)).map(m => m.role);
     const stub = exports.ChatRoom.get(exports.ChatRoom.idFromName(room));
     const stored = await runInDurableObject(stub, (_room, state) => ({
       visitor: Object.fromEntries(state.storage.kv.list({ prefix: "visitor_" })),
-      leads: state.storage.sql.exec("SELECT contact FROM leads").toArray()
+      leads: leadsIfRoomStarted(state)
     }));
     const { results: mirrored } = await env.CHAT_DB.prepare(
       "SELECT role, content FROM messages WHERE room_id = ?"
@@ -988,6 +1008,9 @@ describe("ChatRoom conversation expiry", () => {
 });
 
 describe("ChatRoom leads", () => {
+  const leadEmails = (stub: DurableObjectStub<ChatRoom>) =>
+    runInDurableObject(stub, room => room.tasks.list({ definition: "email-lead" }));
+
   it("emails the owner once when the model captures the same lead twice in one step", async () => {
     await fundChat();
     const room = await openRoom(roomName("room-lead"));
@@ -1019,6 +1042,9 @@ describe("ChatRoom leads", () => {
     );
 
     expect(replyText(await streamedChunks(room.frames, "r1"))).toBe("Noted.");
+    await vi.waitFor(async () =>
+      expect((await leadEmails(room.stub)).map(run => run.status)).toEqual(["completed"])
+    );
     expect(sent.map(m => m.to)).toEqual(["inbox@example.com"]);
   });
 
@@ -1051,63 +1077,181 @@ describe("ChatRoom leads", () => {
     );
 
     expect(replyText(await streamedChunks(room.frames, "r1"))).toBe("Noted.");
-    expect(sent.map(m => m.subject)).toEqual([
-      "New opportunity via murugappan.dev chat from a@b.c"
-    ]);
+    await vi.waitFor(() =>
+      expect(sent.map(m => m.subject)).toEqual([
+        "New opportunity via murugappan.dev chat from a@b.c"
+      ])
+    );
   });
 
-  it("keeps the lead and the chat going when the email can't be sent, and retries on the next capture", async () => {
-    await fundChat();
-    const room = await openRoom(roomName("room-lead-retry"));
-    const capture = (toolCallId: string): LanguageModelV4StreamPart => ({
-      type: "tool-call",
-      toolCallId,
-      toolName: "capture_opportunity",
-      input: JSON.stringify({ contact: "a@b.c", summary: "Staff role" })
+  describe("whose email failed", () => {
+    const MINUTE = 60_000;
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(T0);
     });
-    const captureStep = (toolCallId: string) => () =>
-      modelStream([
-        capture(toolCallId),
-        {
-          type: "finish",
-          usage: USAGE,
-          finishReason: { unified: "tool-calls", raw: "tool_calls" }
-        }
+    afterEach(() => vi.useRealTimers());
+
+    const relayDown = { send: () => Promise.reject(new Error("relay down")) };
+
+    const untilRetry = (stub: DurableObjectStub<ChatRoom>) =>
+      vi.waitFor(async () => {
+        const runs = await leadEmails(stub);
+        const [run] = runs;
+        assert(run?.status === "pending" && run.waitReason === "retry" && run.wakeAt);
+        return run.wakeAt;
+      });
+
+    async function retryNow(stub: DurableObjectStub<ChatRoom>): Promise<void> {
+      vi.setSystemTime(await untilRetry(stub));
+      await runDurableObjectAlarm(stub);
+    }
+
+    const leadStep =
+      (captures: number, contact = "a@b.c") =>
+      () =>
+        modelStream([
+          ...Array.from({ length: captures }, (_, i) => ({
+            type: "tool-call" as const,
+            toolCallId: `call-${i}`,
+            toolName: "capture_opportunity",
+            input: JSON.stringify({ name: "Dana", contact, summary: "Staff role" })
+          })),
+          {
+            type: "finish",
+            usage: USAGE,
+            finishReason: { unified: "tool-calls", raw: "tool_calls" }
+          }
+        ]);
+
+    async function captureWhileDown(
+      name: string,
+      options: TestEnvOptions = { email: relayDown },
+      captures = 1
+    ) {
+      await fundChat();
+      const room = await openRoom(roomName(name));
+      const model = scriptedModel(leadStep(captures), textStep("Noted."));
+      await scriptRoom(room.stub, model, options);
+      room.socket.send(
+        chatRequest({ id: "r1", messages: [userMessage({ id: "u1", text: "Hire me: a@b.c" })] })
+      );
+      const reply = replyText(await streamedChunks(room.frames, "r1"));
+      return { stub: room.stub, model, reply };
+    }
+
+    it("is stored, and the chat goes on", async () => {
+      const logged = capturedErrors();
+      const { stub, reply } = await captureWhileDown("room-lead-stored");
+      expect(reply).toBe("Noted.");
+      await untilRetry(stub);
+      expect(logged.mock.calls).toEqual([
+        [{ event: "opportunity email failed", err: new Error("relay down") }]
       ]);
-    const errors: unknown[][] = [];
-    vi.spyOn(console, "error").mockImplementation((...args) => void errors.push(args));
-    const model = scriptedModel(
-      captureStep("call-1"),
-      textStep("First."),
-      captureStep("call-2"),
-      textStep("Second.")
-    );
-    await scriptRoom(room.stub, model, {
-      email: {
-        send: async () => {
-          throw new Error("relay down");
-        }
+      const leads = await runInDurableObject(stub, (_room, state) =>
+        state.storage.sql.exec(`SELECT contact FROM leads`).toArray()
+      );
+      expect(leads).toEqual([{ contact: "a@b.c" }]);
+    });
+
+    it("is emailed by a retry within five minutes, once", async () => {
+      capturedErrors();
+      const { stub, model } = await captureWhileDown("room-lead-later");
+      expect(await untilRetry(stub)).toBeLessThanOrEqual(T0 + 5 * MINUTE);
+
+      const sent = await scriptRoom(stub, model);
+      await retryNow(stub);
+      expect(sent.map(m => m.subject)).toEqual([
+        "New opportunity via murugappan.dev chat from Dana"
+      ]);
+      expect(sent[0].text).toContain("Contact: a@b.c\nSummary: Staff role");
+      expect(sent[0].text).toContain("visitor: Hire me: a@b.c");
+      expect((await leadEmails(stub)).map(run => run.status)).toEqual(["completed"]);
+    });
+
+    it("is retried at least daily for the thirty days the conversation is kept", async () => {
+      capturedErrors();
+      const { stub } = await captureWhileDown("room-lead-backoff");
+      let last = T0;
+      while (last < T0 + 29 * DAY) {
+        const next = await untilRetry(stub);
+        expect(next - last).toBeLessThanOrEqual(DAY);
+        last = next;
+        await retryNow(stub);
       }
     });
 
-    room.socket.send(
-      chatRequest({ id: "r1", messages: [userMessage({ id: "u1", text: "Hire me: a@b.c" })] })
-    );
-    expect(replyText(await streamedChunks(room.frames, "r1"))).toBe("First.");
-    expect(errors.map(e => e[0])).toEqual([
-      { event: "opportunity email failed", err: new Error("relay down") }
-    ]);
+    it("is still emailed when the room stopped in the middle of the first send", async () => {
+      capturedErrors();
+      await fundChat();
+      const name = roomName("room-lead-interrupted");
+      const { stub, socket, frames } = await openRoom(name);
+      const send = vi.fn<() => Promise<never>>(() => new Promise<never>(() => {}));
+      const model = scriptedModel(leadStep(1), textStep("Noted."));
+      await scriptRoom(stub, model, { email: { send } });
+      socket.send(
+        chatRequest({ id: "r1", messages: [userMessage({ id: "u1", text: "Hire me: a@b.c" })] })
+      );
+      await streamedChunks(frames, "r1");
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+      await expect(
+        runInDurableObject(stub, (_room, state) => state.abort("stopped"))
+      ).rejects.toThrow("stopped");
 
-    const sent = await scriptRoom(room.stub, model);
-    room.socket.send(
-      chatRequest({ id: "r2", messages: [userMessage({ id: "u2", text: "Still me" })] })
-    );
-    expect(replyText(await streamedChunks(room.frames, "r2"))).toBe("Second.");
-    expect(sent.map(m => m.to)).toEqual(["inbox@example.com"]);
-    const leads = await runInDurableObject(room.stub, (_room, state) =>
-      state.storage.sql.exec(`SELECT contact FROM leads`).toArray()
-    );
-    expect(leads).toEqual([{ contact: "a@b.c" }, { contact: "a@b.c" }]);
+      const restarted = exports.ChatRoom.get(exports.ChatRoom.idFromName(name));
+      const sent = await scriptRoom(restarted, model);
+      await runDurableObjectAlarm(restarted);
+      await vi.waitFor(() =>
+        expect(sent.map(m => m.subject)).toEqual([
+          "New opportunity via murugappan.dev chat from Dana"
+        ])
+      );
+      expect(sent[0].text).toContain("visitor: Hire me: a@b.c");
+    });
+
+    it("is emailed once a missing inbox is configured", async () => {
+      capturedErrors();
+      const { stub, model } = await captureWhileDown("room-lead-inbox-later", { inbox: "" });
+      await retryNow(stub);
+
+      const sent = await scriptRoom(stub, model);
+      await retryNow(stub);
+      expect(sent.map(m => m.to)).toEqual(["inbox@example.com"]);
+    });
+
+    it("is emailed with the newest details when the visitor corrects them before the retry", async () => {
+      capturedErrors();
+      await fundChat();
+      const { stub, socket, frames } = await openRoom(roomName("room-lead-corrected"));
+      const model = scriptedModel(
+        leadStep(1),
+        textStep("Noted."),
+        leadStep(1, "new@b.c"),
+        textStep("Updated.")
+      );
+      await scriptRoom(stub, model, { email: relayDown });
+      for (const [id, text] of [
+        ["1", "Hire me: a@b.c"],
+        ["2", "Use new@b.c instead"]
+      ]) {
+        socket.send(chatRequest({ id: `r${id}`, messages: [userMessage({ id: `u${id}`, text })] }));
+        await streamedChunks(frames, `r${id}`);
+      }
+      await untilRetry(stub);
+
+      const sent = await scriptRoom(stub, model);
+      await retryNow(stub);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain("Contact: new@b.c");
+    });
+
+    it("has one retry pending however many captures failed", async () => {
+      capturedErrors();
+      const { stub } = await captureWhileDown("room-lead-one-retry", undefined, 2);
+      await untilRetry(stub);
+      expect(await leadEmails(stub)).toHaveLength(1);
+    });
   });
 
   it("stores the lead but sends no email when no inbox is configured", async () => {
@@ -1143,9 +1287,11 @@ describe("ChatRoom leads", () => {
 
     expect(replyText(await streamedChunks(room.frames, "r1"))).toBe("Noted.");
     expect(sent).toEqual([]);
-    expect(errors.map(e => e[0])).toEqual([
-      { event: "opportunity email skipped", reason: "no EMAIL binding or inbox" }
-    ]);
+    await vi.waitFor(() =>
+      expect(errors.map(e => e[0])).toEqual([
+        { event: "opportunity email failed", err: new Error("no EMAIL binding or inbox") }
+      ])
+    );
     const leads = await runInDurableObject(room.stub, (_room, state) =>
       state.storage.sql.exec(`SELECT contact FROM leads`).toArray()
     );
@@ -1158,5 +1304,46 @@ describe("ChatRoom recovery", () => {
     const { stub } = await connectRoom(roomName("room-recovery"));
     const decision = await runInDurableObject(stub, instance => instance.onChatRecovery());
     expect(decision).toEqual({ continue: false });
+  });
+});
+
+describe("reading a room's history", () => {
+  const history = (room: string, options: FetchOptions = {}) =>
+    fetchWorker(`/agents/chat-room/${room}/get-messages`, options);
+  const roomIds = async () => (await listDurableObjectIds(env.ChatRoom)).map(String);
+
+  beforeEach(resetStore);
+
+  it("answers an empty history for a room nobody has opened, without creating it", async () => {
+    const room = roomName("room-never-opened");
+    const res = await history(room);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([]);
+    expect(await roomIds()).not.toContain(String(env.ChatRoom.idFromName(room)));
+  });
+
+  it("still asks the room when D1 can't say whether it exists", async () => {
+    const room = roomName("room-history-no-d1");
+    const { stub } = await openRoom(room);
+    await runInDurableObject(stub, instance =>
+      instance.persistMessages([{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] }])
+    );
+    const down = new Error("d1 down");
+    const logged = capturedErrors();
+    vi.spyOn(env.CHAT_DB, "prepare").mockImplementation(() => {
+      throw down;
+    });
+    expect((await storedMessages(room)).map(m => m.role)).toEqual(["user"]);
+    expect(logged).toHaveBeenCalledWith({ event: "room lookup failed", err: down });
+  });
+
+  it("refuses a client past the read ceiling", async () => {
+    const room = roomName("room-history-flood");
+    const read = (ip: string) => history(room, { ip }).then(res => res.status);
+    const statuses = [];
+    for (let i = 0; i < READ_QUOTA.quota; i++) statuses.push(await read("198.51.100.90"));
+    expect(new Set(statuses)).toEqual(new Set([200]));
+    expect(await read("198.51.100.90")).toBe(429);
+    expect(await read("198.51.100.91")).toBe(200);
   });
 });

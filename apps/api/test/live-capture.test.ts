@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import {
@@ -49,10 +49,12 @@ describe("lead capture against the live model", { tags: ["live"] }, () => {
     }
 
     const report = transcript.join("\n");
-    expect(
-      sent.map(m => m.to),
-      report
-    ).toEqual(["inbox@example.com"]);
+    await vi.waitFor(() =>
+      expect(
+        sent.map(m => m.to),
+        report
+      ).toEqual(["inbox@example.com"])
+    );
     const contactLine = sent[0]?.text?.split("\n").find(line => line.startsWith("Contact:"));
     expect(contactLine, report).toContain(CONTACT);
   });

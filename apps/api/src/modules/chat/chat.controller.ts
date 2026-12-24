@@ -3,9 +3,12 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import type { AppEnv } from "#src/common/app-env.ts";
+import { knownRoomGuard } from "#src/modules/chat/known-room.guard.ts";
+import { refuseUpgradeGuard } from "#src/modules/chat/refuse-upgrade.guard.ts";
 import { siteOriginGuard } from "#src/modules/chat/site-origin.guard.ts";
 import { turnstileGuard } from "#src/modules/chat/turnstile.guard.ts";
 import { VISITOR_COUNTRY_HEADER, VISITOR_IP_HEADER } from "#src/modules/chat/visitor.ts";
+import { readThrottleGuard } from "#src/modules/rate-limit/read-throttle.guard.ts";
 import { serveAsset } from "#src/modules/pages/assets.client.ts";
 
 const EdgeLocation = z.object({ country: z.string() });
@@ -44,7 +47,10 @@ const ROOM = "/:room{[\\w-]{21}}";
 chatController.get(ROOM, siteOriginGuard, turnstileGuard, c =>
   c.req.header("Upgrade") === "websocket" ? chatRoom(c) : serveAsset(c)
 );
-// The room accepts an upgrade on any sub-path, so this one must refuse it or skip both guards.
-chatController.get(`${ROOM}/get-messages`, c =>
-  c.req.header("Upgrade") ? c.notFound() : chatRoom(c)
+chatController.get(
+  `${ROOM}/get-messages`,
+  refuseUpgradeGuard,
+  readThrottleGuard({ enforce: true }),
+  knownRoomGuard,
+  chatRoom
 );
